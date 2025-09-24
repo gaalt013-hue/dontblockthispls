@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Top Down Shooter v7</title>
+<style>
+body { margin:0; padding:0; font-family:sans-serif; background:#87ceeb; display:flex; justify-content:center; align-items:center; height:100vh; overflow:hidden; }
+#gameContainer { position:relative; display:flex; flex-direction:column; align-items:center; }
+canvas { background:#87ceeb; cursor:none; display:block; }
+#titleScreen, #popupScreen {
+  position:absolute; top:0; left:0; width:100%; height:100%;
+  display:flex; flex-direction:column; justify-content:center; align-items:center;
+  z-index:10; background:#1e90ff;
+}
+#titleScreen h1, #popupScreen h1 { font-size:50px; margin-bottom:30px; color:white; }
+#titleScreen button, #popupScreen button {
+  padding:15px 40px; font-size:20px; cursor:pointer; border:none; border-radius:10px;
+  background:white; color:#1e90ff;
+}
+#hud { color:white; font-size:18px; margin-bottom:10px; }
+#chestPrompt { position:absolute; display:none; color:white; font-size:16px; background:black; padding:4px 8px; border-radius:4px; }
+</style>
+</head>
+<body>
+
+<div id="gameContainer">
+  <div id="hud"></div>
+  <canvas id="gameCanvas" width="800" height="600"></canvas>
+  <div id="chestPrompt">Press F to open chest</div>
+</div>
+
+<div id="titleScreen">
+  <h1>Top Down Shooter</h1>
+  <p id="winCounterDisplay" style="color:white;font-size:20px;margin-bottom:20px;"></p>
+  <button id="playBtn">Play</button>
+</div>
+
+<div id="popupScreen" style="display:none;">
+  <h1 id="popupText">You Win!</h1>
+  <button id="continueBtn">Continue</button>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const mapWidth = canvas.width;
+const mapHeight = canvas.height;
+
+// --- Game State ---
+let gameStarted = false;
+const graceTime = 3000;
+let gameStartTime = 0;
+
+// --- HUD / UI ---
+const hud = document.getElementById('hud');
+const chestPrompt = document.getElementById('chestPrompt');
+const titleScreen = document.getElementById('titleScreen');
+const popupScreen = document.getElementById('popupScreen');
+const popupText = document.getElementById('popupText');
+const winCounterDisplay = document.getElementById('winCounterDisplay');
+
+// --- Win Counter ---
+let winCount = localStorage.getItem('winCount') ? parseInt(localStorage.getItem('winCount')) : 0;
+winCounterDisplay.innerText = `Wins: ${winCount}`;
+
+// --- Player ---
+const player = { x:mapWidth/2, y:mapHeight/2, size:20, speed:0.9, angle:0, health:100, shield:100, weapon:'AR', ammo:{AR:20, Shotgun:12} };
+
+// --- Input ---
+const keys = {};
+const mouse = {x:mapWidth/2, y:mapHeight/2};
+document.addEventListener('keydown', e => {
+    keys[e.key.toLowerCase()] = true;
+    if(e.key=='1') player.weapon='Shotgun';
+    if(e.key=='2') player.weapon='AR';
+});
+document.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+canvas.addEventListener('mousemove', e => {
+    const rect = canvas.getBoundingClientRect();
+    mouse.x = e.clientX - rect.left;
+    mouse.y = e.clientY - rect.top;
+});
+
+// --- Game Objects ---
+let bullets = [], obstacles = [], chests = [], bots = [];
+const botCount = 7;
+
+// --- Generate obstacles ---
+function generateObstacles(){
+    obstacles=[];
+    for(let i=0;i<12;i++){
+        obstacles.push({x:Math.random()*(mapWidth-50), y:Math.random()*(mapHeight-50), width:50, height:50});
+    }
+}
+
+// --- Generate chests ---
+function generateChests(){
+    chests=[];
+    for(let i=0;i<5;i++){
+        chests.push({x:Math.random()*(mapWidth-30), y:Math.random()*(mapHeight-30), size:20, opened:false});
+    }
+}
+
+// --- Generate bots ---
+function generateBots(){
+    bots=[];
+    for(let i=0;i<botCount;i++){
+        bots.push({ x:Math.random()*mapWidth, y:Math.random()*mapHeight, size:20, health:100, shield:100, speed:1.2, fireCooldown:Math.random()*100 });
+    }
+}
+
+// --- Init ---
+function startGame(){
+    player.x=mapWidth/2; player.y=mapHeight/2;
+    player.health=100; player.shield=100;
+    player.ammo.AR=20; player.ammo.Shotgun=12;
+    bullets=[]; generateObstacles(); generateChests(); generateBots();
+    gameStartTime = Date.now(); gameStarted=true;
+    update();
+}
+
+// --- Fire bullet ---
+function fireBullet(x,y,angle,speed,damage,owner){ bullets.push({x,y,angle,speed,damage,owner}); }
+document.addEventListener('mousedown', e=>{
+    if(!gameStarted) return;
+    if(Date.now()-gameStartTime<graceTime) return; // Grace period
+    if(player.ammo[player.weapon]>0){
+        let dmg = player.weapon=='AR'?30:Math.floor(Math.random()*30+90);
+        let speed = player.weapon=='AR'?8:6;
+        fireBullet(player.x,player.y,player.angle,speed,dmg,'player');
+        player.ammo[player.weapon]--;
+    }
+});
+
+// --- Chest interaction ---
+document.addEventListener('keydown', e=>{
+    if(!gameStarted) return;
+    if(e.key.toLowerCase()=='f'){
+        chests.forEach(c=>{
+            if(!c.opened && Math.hypot(player.x-c.x,player.y-c.y)<30){
+                c.opened=true;
+                player.shield=100;
+                if(player.weapon=='AR') player.ammo.AR=20;
+                if(player.weapon=='Shotgun') player.ammo.Shotgun=12;
+            }
+        });
+    }
+});
+
+// --- Game end check ---
+function checkGameEnd(){
+    if(player.health<=0){ showPopup("You Lose!"); return true; }
+    if(bots.every(b=>b.health<=0)){ 
+        winCount++;
+        localStorage.setItem('winCount',winCount);
+        winCounterDisplay.innerText = `Wins: ${winCount}`;
+        showPopup("You Win!"); return true; 
+    }
+    return false;
+}
+function showPopup(text){ popupText.innerText=text; popupScreen.style.display='flex'; gameStarted=false; }
+
+// --- Update loop ---
+function update(){
+    if(!gameStarted) return;
+
+    // Player movement
+    let dx=0, dy=0;
+    if(keys['w']) dy-=player.speed;
+    if(keys['s']) dy+=player.speed;
+    if(keys['a']) dx-=player.speed;
+    if(keys['d']) dx+=player.speed;
+    let newX=player.x+dx, newY=player.y+dy;
+    if(!obstacles.some(o=>newX>o.x&&newX<o.x+o.width && newY>o.y&&newY<o.y+o.height)){
+        player.x=Math.max(10,Math.min(mapWidth-10,newX));
+        player.y=Math.max(10,Math.min(mapHeight-10,newY));
+    }
+    player.angle=Math.atan2(mouse.y-player.y, mouse.x-player.x);
+
+    // Bots AI
+    bots.forEach(bot=>{
+        if(bot.health<=0) return;
+        // More active movement
+        let dirX=Math.random()*2-1; let dirY=Math.random()*2-1;
+        let nx=bot.x+dirX*bot.speed; let ny=bot.y+dirY*bot.speed;
+        if(!obstacles.some(o=>nx>o.x&&nx<o.x+o.width && ny>o.y&&ny<o.y+o.height)){
+            bot.x=Math.max(10,Math.min(mapWidth-10,nx));
+            bot.y=Math.max(10,Math.min(mapHeight-10,ny));
+        }
+
+        // Shooting only after grace period
+        if(Date.now()-gameStartTime<graceTime) return;
+
+        bot.fireCooldown--;
+        if(bot.fireCooldown<=0){
+            const targets=[player,...bots.filter(b=>b!==bot && b.health>0)];
+            targets.forEach(target=>{
+                let dx=target.x-bot.x, dy=target.y-bot.y;
+                if(Math.hypot(dx,dy)<150 && Math.random()<0.2){ // smaller range + lower accuracy
+                    fireBullet(bot.x,bot.y,Math.atan2(dy,dx),6,30,'bot');
+                }
+            });
+            bot.fireCooldown=50+Math.random()*50;
+        }
+    });
+
+    // Bullets movement
+    bullets.forEach((b,i)=>{
+        b.x+=Math.cos(b.angle)*b.speed;
+        b.y+=Math.sin(b.angle)*b.speed;
+
+        if(obstacles.some(o=>b.x>o.x&&b.x<o.x+o.width&&b.y>o.y&&b.y<o.y+o.height)){ bullets.splice(i,1); return; }
+
+        // Player hit
+        if(b.owner=='bot'){
+            if(Math.hypot(player.x-b.x,player.y-b.y)<player.size){
+                if(player.shield>0){ player.shield-=b.damage; if(player.shield<0){player.health+=player.shield; player.shield=0;}}
+                else player.health-=b.damage;
+                bullets.splice(i,1);
+            }
+        }
+
+        // Bots hit
+        if(b.owner=='player'){
+            bots.forEach(bot=>{
+                if(bot.health>0 && Math.hypot(bot.x-b.x,bot.y-b.y)<bot.size){
+                    if(bot.shield>0){ bot.shield-=b.damage; if(bot.shield<0){bot.health+=bot.shield; bot.shield=0;}}
+                    else bot.health-=b.damage;
+                    bullets.splice(i,1);
+                }
+            });
+        }
+    });
+
+    draw();
+    if(!checkGameEnd()) requestAnimationFrame(update);
+}
+
+// --- Draw ---
+function draw(){
+    ctx.clearRect(0,0,mapWidth,mapHeight);
+
+    // Obstacles
+    ctx.fillStyle='brown';
+    obstacles.forEach(o=>ctx.fillRect(o.x,o.y,o.width,o.height));
+
+    // Chests
+    chests.forEach(c=>{
+        ctx.fillStyle=c.opened?'gray':'yellow';
+        ctx.fillRect(c.x,c.y,c.size,c.size);
+        if(!c.opened && Math.hypot(player.x-c.x,player.y-c.y)<30){
+            chestPrompt.style.display='block';
+            chestPrompt.style.left=(c.x-10)+'px';
+            chestPrompt.style.top=(c.y-30)+'px';
+        } else if(chestPrompt.style.display=='block') chestPrompt.style.display='none';
+    });
+
+    // Player
+    ctx.fillStyle='blue';
+    ctx.fillRect(player.x-10,player.y-10,20,20);
+    // HP/Shield bars
+    ctx.fillStyle='red';
+    ctx.fillRect(player.x-25,player.y-20,50*(player.health/100),5);
+    ctx.fillStyle='cyan';
+    ctx.fillRect(player.x-25,player.y-14,50*(player.shield/100),5);
+
+    // Bots
+    bots.forEach(bot=>{
+        if(bot.health<=0) return;
+        ctx.fillStyle='red';
+        ctx.fillRect(bot.x-10,bot.y-10,20,20);
+        ctx.fillStyle='red'; ctx.fillRect(bot.x-20,bot.y-20,40*(bot.health/100),4);
+        ctx.fillStyle='cyan'; ctx.fillRect(bot.x-20,bot.y-15,40*(bot.shield/100),4);
+    });
+
+    // Bullets
+    bullets.forEach(b=>{
+        ctx.fillStyle=(b.owner=='player')?'yellow':'black';
+        ctx.beginPath(); ctx.arc(b.x,b.y,4,0,Math.PI*2); ctx.fill();
+    });
+
+    // Crosshair
+    ctx.strokeStyle = 'white';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(mouse.x, mouse.y, 10, 0, Math.PI*2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(mouse.x - 15, mouse.y);
+    ctx.lineTo(mouse.x + 15, mouse.y);
+    ctx.moveTo(mouse.x, mouse.y - 15);
+    ctx.lineTo(mouse.x, mouse.y + 15);
+    ctx.stroke();
+
+    // HUD
+    hud.innerHTML=`Weapon: ${player.weapon} | Ammo: ${player.ammo[player.weapon]} | HP: ${player.health} | Shield: ${player.shield}`;
+}
+
+// --- Event Listeners ---
+document.getElementById('playBtn').onclick=()=>{
+    titleScreen.style.display='none';
+    startGame();
+};
+document.getElementById('continueBtn').onclick=()=>{
+    popupScreen.style.display='none';
+    titleScreen.style.display='flex';
+};
+</script>
+
+</body>
+</html>
